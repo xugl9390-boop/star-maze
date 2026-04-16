@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <script type="module">
+    // Three.js 库 - 用于创建3D场景
+    // 此链接为CDN地址，在任何环境下都能正常访问
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.183.2/build/three.module.js';
+    
+    // GitHub Pages 部署说明：
+    // 1. 创建名为 "star-maze" 的GitHub仓库
+    // 2. 上传此文件到仓库根目录，文件名为 index.html
+    // 3. 在仓库设置中启用GitHub Pages
+    // 4. 访问地址：https://[你的用户名].github.io/star-maze/
+    // 5. 或者直接访问：https://[你的用户名].github.io/star-maze/index.html
+
+    // Maze Ball Escape Game - 小球逃离迷宫
+    // Use arrow keys or WASD to move the ball through the maze to the exit!
+
+    // ============ SCENE SETUP ============
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1a1a2e);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(0, 30, 30);
+    camera.lookAt(0, 0, 0);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // ============ LIGHTING ============
+    const ambientLight = new THREE.AmbientLight(0x404070, 0.6);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
+    dirLight.position.set(20, 40, 20);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.camera.near = 1;
+    dirLight.shadow.camera.far = 100;
+    dirLight.shadow.camera.left = -30;
+    dirLight.shadow.camera.right = 30;
+    dirLight.shadow.camera.top = 30;
+    dirLight.shadow.camera.bottom = -30;
+    scene.add(dirLight);
+
+    const pointLight = new THREE.PointLight(0x00ffcc, 1, 50);
+    pointLight.position.set(0, 10, 0);
+    scene.add(pointLight);
+
+    // ============ MAZE GENERATION (DFS) ============
+    const MAZE_W = 13;
+    const MAZE_H = 13;
+    const CELL = 2.5;
+    const WALL_H = 2.0;
+    const HALF_W = (MAZE_W * CELL) / 2;
+    const HALF_H = (MAZE_H * CELL) / 2;
+
+    // 0 = wall, 1 = path
+    let grid = [];
+
+    function initGrid() {
+      grid = [];
+      for (let y = 0; y < MAZE_H; y++) {
+        grid[y] = [];
+        for (let x = 0; x < MAZE_W; x++) {
+          grid[y][x] = 0;
+        }
+      }
+    }
+
+    function carveMaze(sx, sy) {
+      grid[sy][sx] = 1;
+      const dirs = [
+        [0, -2], [0, 2], [-2, 0], [2, 0]
+      ].sort(() => Math.random() - 0.5);
+
+      for (const [dx, dy] of dirs) {
+        const nx = sx + dx;
+        const ny = sy + dy;
+        if (nx >= 0 && nx < MAZE_W && ny >= 0 && ny < MAZE_H && grid[ny][nx] === 0) {
+          grid[sy + dy / 2][sx + dx / 2] = 1;
+          carveMaze(nx, ny);
+        }
+      }
+    }
+
+    function generateMaze() {
+      initGrid();
+      carveMaze(1, 1);
+      // Ensure start and end are open
+      grid[1][1] = 1;
+      grid[MAZE_H - 2][MAZE_W - 2] = 1;
+      // Open exit on the edge
+      grid[MAZE_H - 2][MAZE_W - 1] = 1;
+    }
+
+    // ============ MAZE MESH GROUP ============
+    let mazeGroup = new THREE.Group();
+    scene.add(mazeGroup);
+
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x3344aa,
+      roughness: 0.4,
+      metalness: 0.3,
+    });
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x222244,
+      roughness: 0.8,
+      metalness: 0.1,
+    });
+
+    function buildMaze() {
+      // Remove old maze
+      while (mazeGroup.children.length) {
+        const c = mazeGroup.children[0];
+        mazeGroup.remove(c);
+        if (c.geometry) c.geometry.dispose();
+      }
+
+      // Floor
+      const floorGeo = new THREE.BoxGeometry(MAZE_W * CELL + 2, 0.5, MAZE_H * CELL + 2);
+      const floor = new THREE.Mesh(floorGeo, floorMat);
+      floor.position.set(0, -0.25, 0);
+      floor.receiveShadow = true;
+      mazeGroup.add(floor);
+
+      // Walls
+      const wallGeo = new THREE.BoxGeometry(CELL, WALL_H, CELL);
+      for (let y = 0; y < MAZE_H; y++) {
+        for (let x = 0; x < MAZE_W; x++) {
+          if (grid[y][x] === 0) {
+            const wall = new THREE.Mesh(wallGeo, wallMat);
+            wall.position.set(
+              x * CELL - HALF_W + CELL / 2,
+              WALL_H / 2,
+              y * CELL - HALF_H + CELL / 2
+            );
+            wall.castShadow = true;
+            wall.receiveShadow = true;
+            mazeGroup.add(wall);
+          }
+        }
+      }
+    }
+
+    // ============ EXIT MARKER ============
+    const exitGeo = new THREE.CylinderGeometry(0.8, 0.8, 0.1, 32);
+    const exitMat = new THREE.MeshStandardMaterial({
+      color: 0x00ff88,
+      emissive: 0x00ff88,
+      emissiveIntensity: 0.5,
+      roughness: 0.2,
+      metalness: 0.8,
+    });
+    const exitMarker = new THREE.Mesh(exitGeo, exitMat);
+exitMarker.position.set(
+  (MAZE_W - 2) * CELL - HALF_W + CELL / 2,
+  0.05,
+  (MAZE_H - 2) * CELL - HALF_H + CELL / 2
+);
+scene.add(exitMarker);
+
+    // Exit glow ring
+    const ringGeo = new THREE.TorusGeometry(1.0, 0.1, 16, 32);
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0x00ffcc,
+      emissive: 0x00ffcc,
+      emissiveIntensity: 1.0,
+      transparent: true,
+      opacity: 0.6,
+    });
+    const exitRing = new THREE.Mesh(ringGeo, ringMat);
+exitRing.rotation.x = -Math.PI / 2;
+exitRing.position.copy(exitMarker.position);
+exitRing.position.y = 0.3;
+scene.add(exitRing);
+
+    // ============ COLLECTIBLE STARS ============
+    let stars = [];
+    const starMat = new THREE.MeshStandardMaterial({
+      color: 0xffdd00,
+      emissive: 0xffaa00,
+      emissiveIntensity: 0.8,
+      roughness: 0.2,
+      metalness: 0.9,
+    });
+
+    function createStar(x, z) {
+      const geo = new THREE.OctahedronGeometry(0.35, 0);
+      const star = new THREE.Mesh(geo, starMat);
+      star.position.set(x, 0.8, z);
+      star.castShadow = true;
+      scene.add(star);
+      stars.push(star);
+      return star;
+    }
+
+    function placeStars() {
+      // Remove old stars
+      stars.forEach(s => { scene.remove(s); s.geometry.dispose(); });
+      stars = [];
+      // Place stars on random path cells
+      const pathCells = [];
+      for (let y = 1; y < MAZE_H - 1; y++) {
+        for (let x = 1; x < MAZE_W - 1; x++) {
+          if (grid[y][x] === 1 && !(x === 1 && y === 1) && !(x === MAZE_W - 2 && y === MAZE_H - 2)) {
+            pathCells.push([x, y]);
+          }
+        }
+      }
+      pathCells.sort(() => Math.random() - 0.5);
+      const count = Math.min(8, pathCells.length);
+      for (let i = 0; i < count; i++) {
+        const [cx, cy] = pathCells[i];
+        createStar(
+          cx * CELL - HALF_W + CELL / 2,
+          cy * CELL - HALF_H + CELL / 2
+        );
+      }
+    }
+
+    // ============ BALL (Player) ============
+    const ballRadius = 0.5;
+    const ballGeo = new THREE.SphereGeometry(ballRadius, 32, 32);
+    const ballMat = new THREE.MeshStandardMaterial({
+      color: 0xff4466,
+      emissive: 0xff2244,
+      emissiveIntensity: 0.3,
+      roughness: 0.15,
+      metalness: 0.7,
+    });
+    const ball = new THREE.Mesh(ballGeo, ballMat);
+    ball.castShadow = true;
+    scene.add(ball);
+
+    // Ball glow
+    const glowLight = new THREE.PointLight(0xff4466, 0.8, 8);
+    ball.add(glowLight);
+
+    let ballPos = { x: 1, y: 1 }; // grid coords
+    let ballWorldTarget = new THREE.Vector3();
+    let ballMoving = false;
+    let moveSpeed = 8;
+
+    function setBallPosition(gx, gy) {
+      ballPos.x = gx;
+      ballPos.y = gy;
+      const wx = gx * CELL - HALF_W + CELL / 2;
+      const wz = gy * CELL - HALF_H + CELL / 2;
+      ball.position.set(wx, ballRadius, wz);
+      ballWorldTarget.set(wx, ballRadius, wz);
+    }
+
+    // ============ GAME STATE ============
+    let gameState = 'playing'; // playing, won
+    let score = 0;
+    let level = 1;
+    let timer = 0;
+    let bestTime = Infinity;
+    let moveQueue = [];
+
+    // ============ HUD ============
+    const hud = document.createElement('div');
+hud.style.cssText = `
+  position: fixed; top: 0; left: 0; right: 0; padding: 15px 25px;
+  display: flex; justify-content: space-between; align-items: center;
+  font-family: 'Segoe UI', Arial, sans-serif; color: white;
+  background: linear-gradient(180deg, rgba(0,0,0,0.6) 0%, transparent 100%);
+  pointer-events: none; z-index: 10;
+`;
+document.body.appendChild(hud);
+
+    const hudLeft = document.createElement('div');
+hudLeft.style.cssText = 'font-size: 18px;';
+hud.appendChild(hudLeft);
+
+    const hudCenter = document.createElement('div');
+hudCenter.style.cssText = 'font-size: 24px; font-weight: bold; text-align: center;';
+hud.appendChild(hudCenter);
+
+    const hudRight = document.createElement('div');
+hudRight.style.cssText = 'font-size: 18px; text-align: right;';
+hud.appendChild(hudRight);
+
+    // Win overlay
+    const overlay = document.createElement('div');
+overlay.style.cssText = `
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  display: none; justify-content: center; align-items: center;
+  background: rgba(0,0,0,0.7); z-index: 20;
+  font-family: 'Segoe UI', Arial, sans-serif;
+`;
+document.body.appendChild(overlay);
+
+    const winPanel = document.createElement('div');
+winPanel.style.cssText = `
+  background: linear-gradient(135deg, #1a1a3e 0%, #2a2a5e 100%);
+  border: 2px solid #00ffcc; border-radius: 20px; padding: 40px 50px;
+  text-align: center; color: white;
+  box-shadow: 0 0 40px rgba(0,255,200,0.3);
+`;
+overlay.appendChild(winPanel);
+
+    // Controls hint
+    const hint = document.createElement('div');
+hint.style.cssText = `
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  font-family: 'Segoe UI', Arial, sans-serif; color: rgba(255,255,255,0.5);
+  font-size: 14px; pointer-events: none; z-index: 10;
+  text-align: center;
+`;
+hint.innerHTML = '⬆⬇⬅➡ 或 WASD 移动小球 · 到达绿色出口即可通关';
+document.body.appendChild(hint);
+
+    // Mobile controls
+    const mobileControls = document.createElement('div');
+mobileControls.style.cssText = `
+  position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
+  display: none; z-index: 15; pointer-events: auto;
+`;
+if ('ontouchstart' in window) {
+  mobileControls.style.display = 'grid';
+  hint.style.bottom = '160px';
+}
+mobileControls.innerHTML = `
+  <div style="display:grid; grid-template-columns: 70px 70px 70px; grid-template-rows: 70px 70px; gap:5px;">
+    <div></div>
+    <button id="btn-up" style="font-size:28px; border:none; border-radius:12px; background:rgba(255,255,255,0.15); color:white; cursor:pointer; backdrop-filter:blur(5px);">↑</button>
+    <div></div>
+    <button id="btn-left" style="font-size:28px; border:none; border-radius:12px; background:rgba(255,255,255,0.15); color:white; cursor:pointer; backdrop-filter:blur(5px);">←</button>
+    <button id="btn-down" style="font-size:28px; border:none; border-radius:12px; background:rgba(255,255,255,0.15); color:white; cursor:pointer; backdrop-filter:blur(5px);">↓</button>
+    <button id="btn-right" style="font-size:28px; border:none; border-radius:12px; background:rgba(255,255,255,0.15); color:white; cursor:pointer; backdrop-filter:blur(5px);">→</button>
+  </div>
+`;
+document.body.appendChild(mobileControls);
+
+    function updateHUD() {
+      hudLeft.innerHTML = `⭐ ${score}`;
+      hudCenter.innerHTML = `🏰 关卡 ${level}`;
+      hudRight.innerHTML = `⏱ ${timer.toFixed(1)}s`;
+    }
+
+    function showWin() {
+      gameState = 'won';
+      overlay.style.display = 'flex';
+      const timeStr = timer.toFixed(1);
+      if (timer < bestTime) bestTime = timer;
+      winPanel.innerHTML = `
+        <h1 style="font-size:42px; margin:0 0 10px; color:#00ffcc;">🎉 恭喜过关！</h1>
+        <p style="font-size:20px; margin:10px 0; color:#aaa;">关卡 ${level} 完成</p>
+        <p style="font-size:28px; margin:10px 0;">⏱ ${timeStr}s · ⭐ ${score}</p>
+        <p style="font-size:16px; margin:5px 0; color:#888;">最佳时间: ${bestTime.toFixed(1)}s</p>
+        <button id="next-btn" style="
+          margin-top:25px; padding:14px 40px; font-size:20px;
+          background: linear-gradient(135deg, #00cc88, #00aaff);
+          border:none; border-radius:30px; color:white; cursor:pointer;
+          font-weight:bold; letter-spacing:1px;
+          box-shadow: 0 4px 20px rgba(0,200,150,0.4);
+        ">下一关 ➡</button>
+      `;
+      document.getElementById('next-btn').addEventListener('click', nextLevel);
+    }
+
+    function nextLevel() {
+      level++;
+      score = 0;
+      timer = 0;
+      gameState = 'playing';
+      overlay.style.display = 'none';
+      generateMaze();
+      buildMaze();
+      buildWallBoxes();
+      placeStars();
+      setBallPosition(1, 1);
+      ballVelX = 0;
+      ballVelZ = 0;
+      updateExitMarker();
+    }
+
+    function updateExitMarker() {
+      exitMarker.position.set(
+        (MAZE_W - 2) * CELL - HALF_W + CELL / 2,
+        0.05,
+        (MAZE_H - 2) * CELL - HALF_H + CELL / 2
+      );
+      exitRing.position.copy(exitMarker.position);
+      exitRing.position.y = 0.3;
+    }
+
+    // ============ PARTICLE SYSTEM ============
+    const particleCount = 100;
+    const particleGeo = new THREE.BufferGeometry();
+    const particlePositions = new Float32Array(particleCount * 3);
+    const particleSizes = new Float32Array(particleCount);
+    for (let i = 0; i < particleCount; i++) {
+      particlePositions[i * 3] = (Math.random() - 0.5) * 40;
+      particlePositions[i * 3 + 1] = Math.random() * 10;
+      particlePositions[i * 3 + 2] = (Math.random() - 0.5) * 40;
+      particleSizes[i] = Math.random() * 2 + 0.5;
+    }
+    particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
+    particleGeo.setAttribute('size', new THREE.BufferAttribute(particleSizes, 1));
+
+    const particleMat = new THREE.PointsMaterial({
+      color: 0x6688ff,
+      size: 0.15,
+      transparent: true,
+      opacity: 0.4,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const particles = new THREE.Points(particleGeo, particleMat);
+    scene.add(particles);
+
+    // ============ INPUT (Smooth Fluid Movement) ============
+    const keys = {
+      w: false, a: false, s: false, d: false,
+      arrowup: false, arrowdown: false, arrowleft: false, arrowright: false
+    };
+
+    window.addEventListener('keydown', (e) => {
+      const key = e.key.toLowerCase();
+      if (key === 'arrowup' || key === 'arrowdown' || key === 'arrowleft' || key === 'arrowright' || key === ' ') {
+        e.preventDefault();
+      }
+      if (key === 'w' || key === 'arrowup') { keys.w = true; keys.arrowup = true; }
+      if (key === 's' || key === 'arrowdown') { keys.s = true; keys.arrowdown = true; }
+      if (key === 'a' || key === 'arrowleft') { keys.a = true; keys.arrowleft = true; }
+      if (key === 'd' || key === 'arrowright') { keys.d = true; keys.arrowright = true; }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      const key = e.key.toLowerCase();
+      if (key === 'w' || key === 'arrowup') { keys.w = false; keys.arrowup = false; }
+      if (key === 's' || key === 'arrowdown') { keys.s = false; keys.arrowdown = false; }
+      if (key === 'a' || key === 'arrowleft') { keys.a = false; keys.arrowleft = false; }
+      if (key === 'd' || key === 'arrowright') { keys.d = false; keys.arrowright = false; }
+    });
+
+    // Mobile touch state
+    const touchDirs = { up: false, down: false, left: false, right: false };
+
+    setTimeout(() => {
+      const btnMap = { 'btn-up': 'up', 'btn-down': 'down', 'btn-left': 'left', 'btn-right': 'right' };
+      Object.entries(btnMap).forEach(([id, dir]) => {
+        const btn = document.getElementById(id);
+        if (btn) {
+          btn.addEventListener('touchstart', (e) => { e.preventDefault(); touchDirs[dir] = true; });
+          btn.addEventListener('touchend', (e) => { e.preventDefault(); touchDirs[dir] = false; });
+          btn.addEventListener('touchcancel', (e) => { e.preventDefault(); touchDirs[dir] = false; });
+          btn.addEventListener('mousedown', (e) => { e.preventDefault(); touchDirs[dir] = true; });
+          btn.addEventListener('mouseup', (e) => { e.preventDefault(); touchDirs[dir] = false; });
+          btn.addEventListener('mouseleave', (e) => { touchDirs[dir] = false; });
+        }
+      });
+    }, 100);
+
+    // Physics-based ball velocity
+    let ballVelX = 0;
+    let ballVelZ = 0;
+    const ballAccel = 38;    // acceleration
+    const ballFriction = 6;  // friction damping
+    const ballMaxSpeed = 12; // max speed
+
+    // Collision: world-space wall AABB list
+    let wallBoxes = [];
+
+    function buildWallBoxes() {
+      wallBoxes = [];
+      for (let y = 0; y < MAZE_H; y++) {
+        for (let x = 0; x < MAZE_W; x++) {
+          if (grid[y][x] === 0) {
+            const cx = x * CELL - HALF_W + CELL / 2;
+            const cz = y * CELL - HALF_H + CELL / 2;
+            wallBoxes.push({
+              minX: cx - CELL / 2,
+              maxX: cx + CELL / 2,
+              minZ: cz - CELL / 2,
+              maxZ: cz + CELL / 2,
+            });
+          }
+        }
+      }
+    }
+
+    // Circle vs AABB collision resolution
+    function resolveCollisions() {
+      const r = ballRadius;
+      for (const box of wallBoxes) {
+        // Find closest point on AABB to ball center
+        const closestX = Math.max(box.minX, Math.min(ball.position.x, box.maxX));
+        const closestZ = Math.max(box.minZ, Math.min(ball.position.z, box.maxZ));
+        const dx = ball.position.x - closestX;
+        const dz = ball.position.z - closestZ;
+        const distSq = dx * dx + dz * dz;
+
+        if (distSq < r * r && distSq > 0.0001) {
+          const dist = Math.sqrt(distSq);
+          const overlap = r - dist;
+          const nx = dx / dist;
+          const nz = dz / dist;
+
+          // Push ball out
+          ball.position.x += nx * overlap;
+          ball.position.z += nz * overlap;
+
+          // Reflect velocity along collision normal (with slight bounce absorption)
+          const dotVel = ballVelX * nx + ballVelZ * nz;
+          if (dotVel < 0) {
+            ballVelX -= 1.5 * dotVel * nx;
+            ballVelZ -= 1.5 * dotVel * nz;
+            // Dampen on hit
+            ballVelX *= 0.7;
+            ballVelZ *= 0.7;
+          }
+        }
+      }
+    }
+
+    // ============ TRAIL EFFECT ============
+    const trailPositions = [];
+    const maxTrail = 20;
+    const trailMat = new THREE.MeshStandardMaterial({
+      color: 0xff4466,
+      emissive: 0xff2244,
+      emissiveIntensity: 0.5,
+      transparent: true,
+      opacity: 0.3,
+    });
+
+    // ============ INIT GAME ============
+generateMaze();
+buildMaze();
+buildWallBoxes();
+placeStars();
+setBallPosition(1, 1);
+
+    // 确保场景被渲染
+    console.log('Game initialized successfully!');
+    console.log('Scene children:', scene.children.length);
+    console.log('Maze group children:', mazeGroup.children.length);
+    console.log('Ball position:', ball.position);
+
+    // ============ ANIMATION ============
+    const clock = new THREE.Clock();
+    let trailTimer = 0;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = clock.getDelta();
+      const elapsed = clock.getElapsedTime();
+
+      if (gameState === 'playing') {
+        timer += delta;
+      }
+
+      // Fluid physics-based movement
+      if (gameState === 'playing') {
+        let inputX = 0, inputZ = 0;
+        if (keys.w || keys.arrowup || touchDirs.up) inputZ = -1;
+        if (keys.s || keys.arrowdown || touchDirs.down) inputZ = 1;
+        if (keys.a || keys.arrowleft || touchDirs.left) inputX = -1;
+        if (keys.d || keys.arrowright || touchDirs.right) inputX = 1;
+
+        // Normalize diagonal input
+        if (inputX !== 0 && inputZ !== 0) {
+          inputX *= 0.707;
+          inputZ *= 0.707;
+        }
+
+        // Apply acceleration
+        ballVelX += inputX * ballAccel * delta;
+        ballVelZ += inputZ * ballAccel * delta;
+
+        // Apply friction when no input
+        if (inputX === 0) ballVelX -= ballVelX * ballFriction * delta;
+        if (inputZ === 0) ballVelZ -= ballVelZ * ballFriction * delta;
+
+        // Clamp speed
+        const speed = Math.sqrt(ballVelX * ballVelX + ballVelZ * ballVelZ);
+        if (speed > ballMaxSpeed) {
+          ballVelX = (ballVelX / speed) * ballMaxSpeed;
+          ballVelZ = (ballVelZ / speed) * ballMaxSpeed;
+        }
+
+        // Stop tiny drift
+        if (Math.abs(ballVelX) < 0.01 && inputX === 0) ballVelX = 0;
+        if (Math.abs(ballVelZ) < 0.01 && inputZ === 0) ballVelZ = 0;
+
+        // Move ball
+        ball.position.x += ballVelX * delta;
+        ball.position.z += ballVelZ * delta;
+
+        // Resolve wall collisions
+        resolveCollisions();
+
+        // Rolling rotation proportional to velocity
+        ball.rotation.z -= ballVelX * delta / ballRadius;
+        ball.rotation.x += ballVelZ * delta / ballRadius;
+
+        // Update grid position for star/exit checks
+        ballPos.x = Math.round((ball.position.x + HALF_W - CELL / 2) / CELL);
+        ballPos.y = Math.round((ball.position.z + HALF_H - CELL / 2) / CELL);
+      }
+
+      // Ball bounce animation
+      ball.position.y = ballRadius + Math.sin(elapsed * 3) * 0.05;
+
+      // Check star collection
+      for (let i = stars.length - 1; i >= 0; i--) {
+        const s = stars[i];
+        const d = ball.position.distanceTo(s.position);
+        if (d < 1.2) {
+          scene.remove(s);
+          s.geometry.dispose();
+          stars.splice(i, 1);
+          score++;
+        }
+      }
+
+      // Rotate stars
+      stars.forEach(s => {
+        s.rotation.y += delta * 2;
+        s.position.y = 0.8 + Math.sin(elapsed * 2 + s.position.x) * 0.15;
+      });
+
+      // Exit marker animation
+      exitRing.rotation.z = elapsed * 1.5;
+      exitRing.scale.setScalar(1 + Math.sin(elapsed * 3) * 0.1);
+      exitMat.emissiveIntensity = 0.3 + Math.sin(elapsed * 4) * 0.3;
+
+      // Check win condition
+      if (gameState === 'playing') {
+        const exitWX = (MAZE_W - 2) * CELL - HALF_W + CELL / 2;
+        const exitWZ = (MAZE_H - 2) * CELL - HALF_H + CELL / 2;
+        const dToExit = Math.sqrt(
+          (ball.position.x - exitWX) ** 2 + (ball.position.z - exitWZ) ** 2
+        );
+        if (dToExit < 1.0) {
+          showWin();
+        }
+      }
+
+      // Particles float
+      const posArr = particles.geometry.attributes.position.array;
+      for (let i = 0; i < particleCount; i++) {
+        posArr[i * 3 + 1] += delta * 0.3;
+        if (posArr[i * 3 + 1] > 12) posArr[i * 3 + 1] = 0;
+      }
+      particles.geometry.attributes.position.needsUpdate = true;
+      particles.rotation.y += delta * 0.05;
+
+      // Camera follows ball smoothly
+      const camTargetX = ball.position.x * 0.3;
+      const camTargetZ = ball.position.z * 0.3 + 30;
+      camera.position.x += (camTargetX - camera.position.x) * 0.03;
+      camera.position.z += (camTargetZ - camera.position.z) * 0.03;
+      camera.lookAt(ball.position.x * 0.5, 0, ball.position.z * 0.5);
+
+      // Point light follows ball
+      pointLight.position.set(ball.position.x, 8, ball.position.z);
+
+      updateHUD();
+      renderer.render(scene, camera);
+    }
+animate();
+
+    // ============ RESIZE ============
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
